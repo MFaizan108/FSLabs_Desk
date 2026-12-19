@@ -1,0 +1,31 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}FSLab Desk{% endblock %} · FaizanSoft Labs</title>
+  <link rel="icon" type="image/png" href="{% static 'img/fslab-mark-hdr.png' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/fslab.css' %}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <div class="app-shell">
+    <div class="mobile-backdrop" data-mobile-backdrop></div>
+    {% include "partials/sidebar.html" %}
+    <div class="app-main">
+      {% include "partials/topbar.html" %}
+      <main class="workspace">
+        {% include "partials/toasts.html" %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+  <script src="{% static 'js/fslab.js' %}"></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

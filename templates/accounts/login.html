@@ -1,0 +1,56 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign In · FSLab Desk</title>
+  <link rel="icon" type="image/png" href="{% static 'img/fslab-mark-hdr.png' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/fslab.css' %}">
+</head>
+<body class="auth-page">
+  <div class="auth-card">
+    <div class="auth-logo-wrap">
+      <img src="{% static 'img/fslab-logo-hdr.png' %}" alt="FaizanSoft Labs" class="auth-logo-img" width="120" height="120" decoding="async">
+      <h1 style="margin:0;font-size:19px;font-weight:600;letter-spacing:-0.02em;">FSLab Desk</h1>
+      <p class="text-muted" style="margin:4px 0 0;font-size:12.5px;">Internal Revenue &amp; Lead Operations Portal</p>
+    </div>
+
+    {% if lockout_error %}
+      <div class="alert alert-danger" style="margin-bottom:14px;">{{ lockout_error }}</div>
+    {% endif %}
+
+    {% include "partials/toasts.html" %}
+
+    <form method="post" novalidate style="display:flex;flex-direction:column;gap:14px;">
+      {% csrf_token %}
+      {% if request.GET.next %}
+        <input type="hidden" name="next" value="{{ request.GET.next }}">
+      {% endif %}
+
+      <div class="form-field">
+        <label class="form-label" for="{{ form.username.id_for_label }}">Username or Email</label>
+        {{ form.username }}
+        {% if form.username.errors %}<div class="form-error">{{ form.username.errors.0 }}</div>{% endif %}
+      </div>
+
+      <div class="form-field">
+        <label class="form-label" for="{{ form.password.id_for_label }}">Password</label>
+        {{ form.password }}
+        {% if form.password.errors %}<div class="form-error">{{ form.password.errors.0 }}</div>{% endif %}
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%;height:38px;margin-top:4px;">
+        Sign in to Workspace
+      </button>
+    </form>
+
+    <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--border-subtle);text-align:center;font-size:11.5px;" class="text-muted">
+      Authorized FaizanSoft Labs personnel only. All login activity is audited.
+    </div>
+  </div>
+</body>
+</html>

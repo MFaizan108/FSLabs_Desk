@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Notifications{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Notifications</h1>
+    <p class="page-subtitle">Lead assignments, overdue follow-ups, unread chat alerts, and cleared payment notices.</p>
+  </div>
+  <form method="post" action="{% url 'communications:notifications_mark_read' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn">Mark All as Read</button>
+  </form>
+</div>
+
+<div class="panel">
+  {% for n in notifications %}
+    <div style="padding:14px 16px;border-bottom:1px solid var(--border-subtle);display:flex;align-items:flex-start;justify-content:space-between;gap:14px;{% if not n.is_read %}background:rgba(59,130,246,0.05);{% endif %}">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+          {% if not n.is_read %}<span style="width:7px;height:7px;border-radius:999px;background:var(--accent-blue);display:inline-block;"></span>{% endif %}
+          <strong style="font-size:13.5px;">{{ n.title }}</strong>
+          <span class="badge badge-slate">{{ n.get_notification_type_display }}</span>
+        </div>
+        <div class="text-secondary" style="font-size:12.5px;">{{ n.message }}</div>
+      </div>
+      <div style="text-align:right;flex-shrink:0;">
+        <div class="mono text-muted" style="font-size:11.5px;margin-bottom:4px;">{{ n.created_at|date:"M d, H:i" }}</div>
+        {% if n.target_url %}
+          <a href="{{ n.target_url }}" class="btn btn-sm">Open →</a>
+        {% endif %}
+      </div>
+    </div>
+  {% empty %}
+    <div class="panel-body text-muted" style="text-align:center;padding:34px;">You have no notifications yet.</div>
+  {% endfor %}
+</div>
+{% endblock %}

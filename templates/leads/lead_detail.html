@@ -1,0 +1,341 @@
+{% extends "base.html" %}
+{% load fslab_tags %}
+
+{% block title %}{{ lead.company_name }} · {{ lead.lead_code }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+      <span class="mono text-muted" style="font-size:12px;">{{ lead.lead_code }}</span>
+      <span class="badge {{ lead.status|status_badge }}">{{ lead.get_status_display }}</span>
+      <span class="badge {{ lead.priority|priority_badge }}">{{ lead.get_priority_display }}</span>
+    </div>
+    <h1 class="page-title">{{ lead.company_name }}</h1>
+    <p class="page-subtitle">{{ lead.contact_name }} · {{ lead.get_service_needed_display }} · {{ lead.get_source_display }}</p>
+  </div>
+
+  <div class="page-actions">
+    <form method="post" action="{% url 'leads:status_update' lead.pk %}" style="display:inline-flex;gap:6px;align-items:center;">
+      {% csrf_token %}
+      <select name="status" class="form-select" style="height:34px;width:auto;" onchange="this.form.submit()">
+        {% for code, label in status_choices %}
+          <option value="{{ code }}" {% if lead.status == code %}selected{% endif %}>Stage: {{ label }}</option>
+        {% endfor %}
+      </select>
+    </form>
+
+    <a href="{% url 'leads:edit' lead.pk %}" class="btn">Edit Lead</a>
+
+    {% if request.user.is_admin_role %}
+      <button type="button" class="btn btn-emerald" data-open-modal="recordPaymentModal">+ Record Payment</button>
+      <button type="button" class="btn btn-danger" data-open-modal="deleteLeadModal">Delete</button>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid-lead-detail">
+  <!-- LEFT COLUMN: Contact Info, Deal Economics & Commission Milestones -->
+  <div style="display:flex;flex-direction:column;gap:16px;">
+    <div class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">Contact &amp; Account Details</h2>
+        {% if contact_masking_active %}
+          <span class="badge badge-amber">Masking Active</span>
+        {% endif %}
+      </div>
+      <div class="panel-body">
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-key">Contact</span>
+            <span class="kv-val">{{ lead.contact_name }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Email</span>
+            <span class="kv-val mono">{{ lead.email|mask_email:contact_masking_active }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Phone</span>
+            <span class="kv-val mono">{{ lead.phone|mask_phone:contact_masking_active }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">WhatsApp</span>
+            <span class="kv-val mono">{{ lead.whatsapp|mask_phone:contact_masking_active }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Website</span>
+            <span class="kv-val">
+              {% if lead.website_url %}
+                <a href="{{ lead.website_url }}" target="_blank" rel="noopener noreferrer" class="text-blue mono" style="font-size:12px;">{{ lead.normalized_domain|default:lead.website_url }}</a>
+              {% else %}—{% endif %}
+            </span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">LinkedIn</span>
+            <span class="kv-val">
+              {% if lead.linkedin_url %}
+                <a href="{{ lead.linkedin_url }}" target="_blank" rel="noopener noreferrer" class="text-blue" style="font-size:12px;">Open Profile ↗</a>
+              {% else %}—{% endif %}
+            </span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Country / Niche</span>
+            <span class="kv-val">{{ lead.country|default:"—" }} · {{ lead.niche|default:"—" }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Assigned Owner</span>
+            <span class="kv-val">{{ lead.assigned_hunter.display_name|default:"Unassigned" }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Last Contacted</span>
+            <span class="kv-val mono">{% if lead.last_contacted_at %}{{ lead.last_contacted_at|date:"M d, Y H:i" }}{% else %}—{% endif %}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Next Follow-up</span>
+            <span class="kv-val mono {% if lead.next_followup_at and lead.next_followup_at < now %}text-rose{% endif %}">
+              {% if lead.next_followup_at %}{{ lead.next_followup_at|date:"M d, Y H:i" }}{% else %}Not scheduled{% endif %}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Deal Value & Commission Milestones -->
+    <div class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">Deal Financials &amp; Milestones</h2>
+        <span class="mono text-emerald" style="font-weight:600;">{{ lead.deal_value_usd|usd }}</span>
+      </div>
+      <div class="panel-body">
+        <div class="kv-list" style="margin-bottom:14px;">
+          <div class="kv-row">
+            <span class="kv-key">Estimated Value</span>
+            <span class="kv-val mono">{{ lead.estimated_value_usd|usd }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Final Agreed Value</span>
+            <span class="kv-val mono">{% if lead.final_value_usd %}{{ lead.final_value_usd|usd }}{% else %}—{% endif %}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Cleared Payments</span>
+            <span class="kv-val mono text-emerald">{{ payment_totals.cleared_usd|usd }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Auto-Calculated Commission</span>
+            <span class="kv-val mono text-amber">{{ commission_totals.total_comm|usd }}</span>
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border-subtle);padding-top:12px;">
+          <div style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;" class="text-muted">Payment Milestones</div>
+          {% for pay in payments %}
+            <div style="padding:9px 10px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-canvas);margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="mono text-emerald" style="font-weight:600;">{{ pay.amount_received_usd|usd }}</span>
+                <span class="badge {% if pay.is_cleared %}badge-emerald{% else %}badge-amber{% endif %}">
+                  {% if pay.is_cleared %}Cleared{% else %}Pending{% endif %}
+                </span>
+              </div>
+              <div class="mono text-muted" style="font-size:11px;margin-top:3px;">
+                {{ pay.received_date|date:"M d, Y" }} · {{ pay.get_payment_method_display }}
+                {% if pay.commission_payout %}
+                  · Comm: {{ pay.commission_payout.commission_amount_usd|usd }} ({{ pay.commission_payout.get_payout_status_display }})
+                {% endif %}
+              </div>
+              {% if pay.notes %}<div class="text-secondary" style="font-size:12px;margin-top:4px;">{{ pay.notes }}</div>{% endif %}
+            </div>
+          {% empty %}
+            <div class="text-muted" style="font-size:12px;">No deal payment milestones logged yet.</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT COLUMN: Tabbed Timeline / Notes / Lead-Specific Chat -->
+  <div class="panel">
+    <div class="tabs-bar" data-tab-group>
+      <button type="button" class="tab-btn active" data-tab-target="tabNotes">Notes ({{ notes|length }})</button>
+      <button type="button" class="tab-btn" data-tab-target="tabTimeline">Timeline ({{ activities|length }})</button>
+      <button type="button" class="tab-btn" data-tab-target="tabChat">Lead Chat ({{ chat_messages|length }})</button>
+    </div>
+
+    <!-- Notes Tab -->
+    <div id="tabNotes" class="tab-pane active panel-body">
+      <form method="post" action="{% url 'leads:note_create' lead.pk %}" style="margin-bottom:18px;">
+        {% csrf_token %}
+        {{ note_form.content }}
+        <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+          <button type="submit" class="btn btn-primary btn-sm">Add Timestamped Note</button>
+        </div>
+      </form>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        {% for note in notes %}
+          <div style="padding:12px 14px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-canvas);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong style="font-size:12.5px;">{{ note.author.display_name|default:"Unknown" }}</strong>
+              <span class="mono text-muted" style="font-size:11px;">{{ note.created_at|date:"M d, Y H:i" }}</span>
+            </div>
+            <div style="white-space:pre-wrap;font-size:13px;color:var(--text-primary);">{{ note.content }}</div>
+          </div>
+        {% empty %}
+          <div class="text-muted" style="text-align:center;padding:24px;">No notes logged yet. Record your first call summary above.</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Timeline Tab -->
+    <div id="tabTimeline" class="tab-pane panel-body">
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        {% for act in activities %}
+          <div style="padding:10px 12px;border-left:2px solid var(--border-strong);background:var(--bg-canvas);border-radius:0 var(--radius-sm) var(--radius-sm) 0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <span style="font-weight:500;font-size:12.5px;">{{ act.get_action_type_display }}</span>
+              <span class="mono text-muted" style="font-size:11px;">{{ act.created_at|date:"M d, Y H:i" }}</span>
+            </div>
+            <div class="text-secondary" style="font-size:12px;margin-top:2px;">
+              By <strong>{{ act.actor.display_name|default:"System" }}</strong>
+              {% if act.old_value and act.new_value %}
+                · <span class="mono">{{ act.old_value }} → {{ act.new_value }}</span>
+              {% elif act.new_value %}
+                · <span class="mono">{{ act.new_value }}</span>
+              {% endif %}
+            </div>
+          </div>
+        {% empty %}
+          <div class="text-muted" style="text-align:center;padding:24px;">No activity events yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Lead-Specific Chat Tab -->
+    <div id="tabChat" class="tab-pane" data-chat-widget data-thread-id="{{ chat_thread.pk }}" data-last-msg-id="{% if chat_messages %}{% with last_msg=chat_messages|last %}{{ last_msg.pk }}{% endwith %}{% else %}0{% endif %}">
+      <div class="lead-chat-toolbar">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="text-muted" style="font-size:12px;">
+            {% if request.user.is_admin_role %}
+              Lead Discussion{% if lead.assigned_hunter %} · {{ lead.assigned_hunter.display_name }}{% endif %}
+            {% else %}
+              Direct Lead Discussion · FaizanSoft Labs Admin
+            {% endif %}
+          </span>
+          {% if chat_counterparty_presence %}
+            <span class="presence-pill {% if chat_counterparty_presence.is_online %}online{% else %}offline{% endif %}" data-header-presence>
+              <span class="presence-dot {% if chat_counterparty_presence.is_online %}online{% else %}offline{% endif %}"></span>
+              <span class="presence-label {% if chat_counterparty_presence.is_online %}online{% endif %}">{{ chat_counterparty_presence.label }}</span>
+            </span>
+          {% endif %}
+        </div>
+        <button type="button" class="btn btn-sm sound-toggle-btn" data-chat-sound-toggle title="Toggle chat notification sound" aria-pressed="false">
+          <svg class="sound-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg class="sound-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <span data-sound-label>Sound On</span>
+        </button>
+      </div>
+      <div class="chat-messages" data-chat-messages style="height:420px;">
+        {% for msg in chat_messages %}
+          <div class="chat-bubble-row {% if msg.sender_id == request.user.id %}own{% endif %}" data-msg-id="{{ msg.pk }}">
+            <div class="chat-meta">
+              <strong>{{ msg.sender.display_name|default:"System" }}</strong>
+              <span class="mono">{{ msg.created_at|date:"M d, H:i" }}</span>
+              {% include "communications/partials/message_ticks.html" %}
+            </div>
+            <div class="chat-bubble">
+              {{ msg.body }}
+              {% if msg.attachment %}
+                <div style="margin-top:6px;">
+                  <a class="btn btn-sm" href="{% url 'communications:attachment_download' msg.pk %}">
+                    Attachment: {{ msg.attachment_original_name|default:"Download" }}
+                  </a>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        {% empty %}
+          <div data-chat-empty class="text-muted" style="text-align:center;margin:auto;">Start an internal discussion thread specifically about {{ lead.company_name }}.</div>
+        {% endfor %}
+      </div>
+
+      <form class="chat-composer" data-chat-form method="post" action="{% url 'communications:send_message_api' chat_thread.pk %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{% url 'leads:detail' lead.pk %}">
+        <label class="btn btn-sm" style="cursor:pointer;" title="Attach file">
+          <span>Attach</span>
+          <input type="file" name="attachment" style="display:none;">
+        </label>
+        <span data-file-label class="mono text-muted" style="font-size:11px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+        <input type="text" name="body" class="form-input" placeholder="Message Admin / Hunter about this lead..." autocomplete="off">
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% if request.user.is_admin_role %}
+  <!-- Admin Record Payment Modal -->
+  <div class="modal-backdrop" id="recordPaymentModal">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="panel-title">Record Deal Payment · {{ lead.company_name }}</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal>Close</button>
+      </div>
+      <form method="post" action="{% url 'commissions:record_payment' lead.pk %}">
+        {% csrf_token %}
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="form-grid">
+            <div class="form-field">
+              <label class="form-label">Amount Received (USD) *</label>
+              {{ payment_form.amount_received_usd }}
+            </div>
+            <div class="form-field">
+              <label class="form-label">Payment Method</label>
+              {{ payment_form.payment_method }}
+            </div>
+            <div class="form-field">
+              <label class="form-label">Received Date</label>
+              {{ payment_form.received_date }}
+            </div>
+            <div class="form-field" style="justify-content:flex-end;">
+              <label class="form-checkbox-row" style="margin-bottom:8px;">
+                {{ payment_form.is_cleared }}
+                <span>Net Cleared (auto-credit commission)</span>
+              </label>
+            </div>
+            <div class="form-field full">
+              <label class="form-label">Milestone Notes</label>
+              {{ payment_form.notes }}
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal>Cancel</button>
+          <button type="submit" class="btn btn-emerald">Save Payment Milestone</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin Delete Lead Modal -->
+  <div class="modal-backdrop" id="deleteLeadModal">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="panel-title text-rose">Delete Lead · {{ lead.lead_code }}</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal>Close</button>
+      </div>
+      <form method="post" action="{% url 'leads:delete' lead.pk %}">
+        {% csrf_token %}
+        <div class="modal-body">
+          <p class="text-secondary" style="margin:0;">
+            Permanently delete <strong>{{ lead.company_name }}</strong> along with its notes, activities, and linked discussion thread? This action is audited and cannot be undone.
+          </p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal>Cancel</button>
+          <button type="submit" class="btn btn-danger">Permanently Delete Lead</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

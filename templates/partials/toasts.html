@@ -1,0 +1,10 @@
+{% if messages %}
+  <div class="toast-stack">
+    {% for message in messages %}
+      <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %}">
+        <span>{{ message }}</span>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.alert').remove()">Dismiss</button>
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}

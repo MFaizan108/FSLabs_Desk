@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% load fslab_tags %}
+
+{% block title %}Executive Dashboard{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Executive Overview</h1>
+    <p class="page-subtitle">
+      {% if request.user.is_admin_role %}
+        Company-wide pipeline telemetry, follow-up queues, and hunter performance across FaizanSoft Labs.
+      {% else %}
+        Your personal lead pipeline, scheduled follow-ups, and earned commissions.
+      {% endif %}
+    </p>
+  </div>
+  <div class="page-actions">
+    <a href="{% url 'leads:pipeline' %}?view=kanban" class="btn">Kanban Board</a>
+    <a href="{% url 'leads:create' %}" class="btn btn-primary">+ New Lead</a>
+  </div>
+</div>
+
+<!-- KPI Strip -->
+<section class="kpi-strip">
+  <div class="kpi-card">
+    <div class="kpi-label">Active Leads</div>
+    <div class="kpi-value">{{ metrics.active_leads }}</div>
+    <div class="kpi-meta">Open pipeline opportunities</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label">Follow-ups Due Today</div>
+    <div class="kpi-value {% if metrics.overdue_followups %}text-amber{% endif %}">{{ metrics.followups_due_today }}</div>
+    <div class="kpi-meta">
+      {% if metrics.overdue_followups %}
+        <span class="text-rose mono">{{ metrics.overdue_followups }} overdue</span>
+      {% else %}
+        All caught up
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label">Pipeline Value</div>
+    <div class="kpi-value">{{ metrics.pipeline_value_usd|usd_compact }}</div>
+    <div class="kpi-meta">Open weighted potential (USD)</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label">Won Deals</div>
+    <div class="kpi-value text-emerald">{{ metrics.won_deals_count }}</div>
+    <div class="kpi-meta mono text-emerald">{{ metrics.won_value_usd|usd_compact }} closed</div>
+  </div>
+
+  <div class="kpi-card">
+    <div class="kpi-label">Unpaid Commissions</div>
+    <div class="kpi-value text-amber">{{ unpaid_commissions|usd_compact }}</div>
+    <div class="kpi-meta">Unpaid &amp; scheduled ledger</div>
+  </div>
+</section>
+
+<!-- Stage Distribution Strip -->
+<div class="panel" style="margin-bottom:16px;">
+  <div class="panel-header">
+    <h2 class="panel-title">Pipeline Stage Breakdown</h2>
+    <a href="{% url 'leads:pipeline' %}" class="btn btn-sm btn-ghost">View Full Pipeline →</a>
+  </div>
+  <div class="panel-body" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;">
+    {% for st in stage_breakdown %}
+      <a href="{% url 'leads:pipeline' %}?status={{ st.code }}" style="padding:10px 12px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-canvas);display:flex;flex-direction:column;gap:4px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span class="badge {{ st.code|status_badge }}">{{ st.label }}</span>
+          <span class="mono" style="font-weight:600;font-size:14px;">{{ st.count }}</span>
+        </div>
+        <div class="mono text-muted" style="font-size:11.5px;">{{ st.value|usd_compact }}</div>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Main Dashboard Columns -->
+<div class="grid-dashboard">
+  <div style="display:flex;flex-direction:column;gap:16px;">
+    <!-- Urgent Follow-ups -->
+    <div class="panel">
+      <div class="panel-header">
+        <h2 class="panel-title">Follow-ups Due Today &amp; Overdue</h2>
+        <a href="{% url 'leads:pipeline' %}?followup=due_today" class="btn btn-sm">Filter All</a>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Company / Contact</th>
+              <th>Status</th>
+              <th>Due Time</th>
+              <th style="text-align:right;">Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for lead in urgent_followups %}
+              <tr>
+                <td>
+                  <a href="{% url 'leads:detail' lead.pk %}" style="font-weight:600;color:var(--text-primary);">{{ lead.company_name }}</a>
+                  <div class="text-muted" style="font-size:11.5px;">{{ lead.contact_name }} · <span class="mono">{{ lead.lead_code }}</span></div>
+                </td>
+                <td><span class="badge {{ lead.status|status_badge }}">{{ lead.get_status_display }}</span></td>
+                <td class="mono {% if lead.next_followup_at < now %}text-rose{% else %}text-amber{% endif %}" style="font-size:12px;">
+                  {{ lead.next_followup_at|date:"M d, H:i" }}
+                </td>
+                <td class="mono" style="text-align:right;">{{ lead.deal_value_usd|usd_compact }}</td>
+              </tr>
+            {% empty %}
+              <tr>
+                <td colspan="4" style="text-align:center;padding:26px;" class="text-muted">No overdue or due-today follow-ups.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Admin-Only Hunter Leaderboard -->
+    {% if request.user.is_admin_role and hunter_leaderboard is not None %}
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title">Hunter Leaderboard</h2>
+          <a href="{% url 'accounts:hunters_list' %}" class="btn btn-sm">Manage Hunters</a>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Hunter</th>
+                <th>Active</th>
+                <th>Won</th>
+                <th>Closed Revenue</th>
+                <th style="text-align:right;">Unpaid Comm.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for h in hunter_leaderboard %}
+                <tr>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:9px;">
+                      <div class="avatar">{{ h.initials }}</div>
+                      <div>
+                        <div style="font-weight:500;">{{ h.display_name }}</div>
+                        <div class="mono text-muted" style="font-size:11px;">{{ h.commission_rate }}% rate</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="mono">{{ h.active_count }}</td>
+                  <td class="mono">{{ h.won_count }}</td>
+                  <td class="mono text-emerald">{{ h.won_value|usd_compact }}</td>
+                  <td class="mono text-amber" style="text-align:right;">{{ h.unpaid_comm|usd_compact }}</td>
+                </tr>
+              {% empty %}
+                <tr>
+                  <td colspan="5" style="text-align:center;padding:24px;" class="text-muted">No active hunters yet.</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <!-- Recent Activity Feed -->
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Recent Pipeline Activity</h2>
+      <span class="mono text-muted" style="font-size:11px;">Live Audit Stream</span>
+    </div>
+    <div class="panel-body" style="padding:0;">
+      {% for act in recent_activities %}
+        <div style="padding:12px 16px;border-bottom:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:3px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <a href="{% url 'leads:detail' act.lead_id %}" style="font-weight:500;font-size:13px;">{{ act.lead.company_name }}</a>
+            <span class="mono text-muted" style="font-size:11px;">{{ act.created_at|date:"M d, H:i" }}</span>
+          </div>
+          <div class="text-secondary" style="font-size:12px;">
+            <strong>{{ act.actor.display_name|default:"System" }}</strong> · {{ act.get_action_type_display }}
+            {% if act.old_value and act.new_value %}
+              <span class="mono text-muted">({{ act.old_value }} → {{ act.new_value }})</span>
+            {% elif act.new_value %}
+              <span class="mono text-muted">({{ act.new_value|truncatechars:70 }})</span>
+            {% endif %}
+          </div>
+        </div>
+      {% empty %}
+        <div style="padding:28px;text-align:center;" class="text-muted">No recent pipeline activity recorded yet.</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

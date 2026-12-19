@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+
+{% block title %}Team Chat Inbox{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Team Chat Inbox</h1>
+    <p class="page-subtitle">Encrypted-in-transit 1-to-1 Admin ↔ Hunter messaging and isolated Lead discussion threads.</p>
+  </div>
+  {% if request.user.is_admin_role and available_hunters %}
+    <form method="post" action="{% url 'communications:start_direct_thread' %}" style="display:flex;gap:8px;align-items:center;">
+      {% csrf_token %}
+      <select name="hunter_id" class="form-select" style="height:34px;width:210px;" required>
+        <option value="">Open direct chat with...</option>
+        {% for h in available_hunters %}
+          <option value="{{ h.pk }}">{{ h.display_name }} (@{{ h.username }})</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-primary">Open Thread</button>
+    </form>
+  {% endif %}
+</div>
+
+<div class="chat-layout">
+  <!-- Thread List Pane -->
+  <aside class="chat-sidebar">
+    <div style="padding:10px 14px;border-bottom:1px solid var(--border-subtle);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;" class="text-muted">
+      Direct Threads
+    </div>
+    <div class="chat-thread-list">
+      {% for t in direct_threads %}
+        <a href="?thread={{ t.pk }}" class="chat-thread-item {% if selected_thread and selected_thread.pk == t.pk %}active{% endif %}">
+          <div class="avatar-wrap">
+            <div class="avatar">{% if request.user.is_admin_role and t.hunter %}{{ t.hunter.initials }}{% else %}AD{% endif %}</div>
+            {% if t.presence %}
+              <span class="avatar-presence-dot {% if t.presence.is_online %}online{% else %}offline{% endif %}" data-thread-dot="{{ t.pk }}"></span>
+            {% endif %}
+          </div>
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              {% if request.user.is_admin_role %}
+                {{ t.hunter.display_name|default:t.display_title }}
+              {% else %}
+                FaizanSoft Labs Admin
+              {% endif %}
+            </div>
+            <div class="presence-inline" data-thread-presence="{{ t.pk }}">
+              {% if t.presence %}
+                <span class="presence-dot {% if t.presence.is_online %}online{% else %}offline{% endif %}"></span>
+                <span class="presence-label {% if t.presence.is_online %}online{% endif %}">{{ t.presence.label }}</span>
+              {% else %}
+                <span class="text-muted">Direct 1-to-1 Channel</span>
+              {% endif %}
+            </div>
+          </div>
+          {% if t.unread_count %}
+            <span class="nav-badge">{{ t.unread_count }}</span>
+          {% endif %}
+        </a>
+      {% empty %}
+        <div class="text-muted" style="padding:14px;font-size:12px;">No direct threads yet.</div>
+      {% endfor %}
+
+      <div style="padding:10px 14px;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;" class="text-muted">
+        Lead Discussion Threads
+      </div>
+      {% for t in lead_threads %}
+        <a href="?thread={{ t.pk }}" class="chat-thread-item {% if selected_thread and selected_thread.pk == t.pk %}active{% endif %}">
+          <div class="avatar" style="font-size:10px;">LD</div>
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              {{ t.lead.company_name|default:t.display_title }}
+            </div>
+            <div class="mono text-muted" style="font-size:11px;">
+              {% if t.lead %}{{ t.lead.lead_code }} · {{ t.lead.get_status_display }}{% else %}Lead Thread{% endif %}
+            </div>
+          </div>
+          {% if t.unread_count %}
+            <span class="nav-badge">{{ t.unread_count }}</span>
+          {% endif %}
+        </a>
+      {% empty %}
+        <div class="text-muted" style="padding:14px;font-size:12px;">No lead threads available.</div>
+      {% endfor %}
+    </div>
+  </aside>
+
+  <!-- Active Conversation Pane -->
+  <section class="chat-pane" {% if selected_thread %}data-chat-widget data-thread-id="{{ selected_thread.pk }}" data-last-msg-id="{% if thread_messages %}{% with last_msg=thread_messages|last %}{{ last_msg.pk }}{% endwith %}{% else %}0{% endif %}"{% endif %}>
+    {% if selected_thread %}
+      <div class="panel-header">
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h2 class="panel-title">
+              {% if selected_thread.thread_type == 'DIRECT' and not request.user.is_admin_role %}
+                Direct Chat · FaizanSoft Labs Admin
+              {% else %}
+                {{ selected_thread.display_title }}
+              {% endif %}
+            </h2>
+            {% if selected_thread_presence %}
+              <span class="presence-pill {% if selected_thread_presence.is_online %}online{% else %}offline{% endif %}" data-header-presence>
+                <span class="presence-dot {% if selected_thread_presence.is_online %}online{% else %}offline{% endif %}"></span>
+                <span class="presence-label {% if selected_thread_presence.is_online %}online{% endif %}">{{ selected_thread_presence.label }}</span>
+              </span>
+            {% endif %}
+          </div>
+          <div class="text-muted" style="font-size:11.5px;margin-top:2px;">
+            {% if selected_thread.thread_type == 'LEAD' and selected_thread.lead %}
+              Linked Lead: <a href="{% url 'leads:detail' selected_thread.lead_id %}" class="text-blue mono">{{ selected_thread.lead.lead_code }}</a>
+            {% else %}
+              Private 1-to-1 thread · Live polling enabled
+            {% endif %}
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-sm sound-toggle-btn" data-chat-sound-toggle title="Toggle chat notification sound" aria-pressed="false">
+            <svg class="sound-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg class="sound-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+            <span data-sound-label>Sound On</span>
+          </button>
+          {% if selected_thread.lead %}
+            <a href="{% url 'leads:detail' selected_thread.lead_id %}" class="btn btn-sm">Open Lead →</a>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="chat-messages" data-chat-messages>
+        {% for msg in thread_messages %}
+          <div class="chat-bubble-row {% if msg.sender_id == request.user.id %}own{% endif %}" data-msg-id="{{ msg.pk }}">
+            <div class="chat-meta">
+              <strong>{{ msg.sender.display_name|default:"System" }}</strong>
+              <span class="mono">{{ msg.created_at|date:"M d, H:i" }}</span>
+              {% include "communications/partials/message_ticks.html" %}
+            </div>
+            <div class="chat-bubble">
+              {{ msg.body }}
+              {% if msg.attachment %}
+                <div style="margin-top:6px;">
+                  <a class="btn btn-sm" href="{% url 'communications:attachment_download' msg.pk %}">
+                    Attachment: {{ msg.attachment_original_name|default:"Download" }}
+                  </a>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        {% empty %}
+          <div data-chat-empty class="text-muted" style="margin:auto;text-align:center;">No messages in this thread yet. Say hello below.</div>
+        {% endfor %}
+      </div>
+
+      <form class="chat-composer" data-chat-form method="post" action="{% url 'communications:send_message_api' selected_thread.pk %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <label class="btn btn-sm" style="cursor:pointer;" title="Attach validated file (max 10MB)">
+          <span>Attach</span>
+          <input type="file" name="attachment" style="display:none;">
+        </label>
+        <span data-file-label class="mono text-muted" style="font-size:11px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+        <input type="text" name="body" class="form-input" placeholder="Write a message..." autocomplete="off">
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
+    {% else %}
+      <div style="margin:auto;text-align:center;padding:32px;" class="text-muted">
+        Select a conversation thread on the left to start messaging.
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

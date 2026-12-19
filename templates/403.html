@@ -1,0 +1,22 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>403 Access Denied · FSLab Desk</title>
+  <link rel="icon" type="image/png" href="{% static 'img/fslab-mark-hdr.png' %}">
+  <link rel="stylesheet" href="{% static 'css/fslab.css' %}">
+</head>
+<body class="auth-page">
+  <div class="auth-card" style="text-align:center;">
+    <img src="{% static 'img/fslab-logo-hdr.png' %}" alt="FaizanSoft Labs" class="auth-logo-img" style="width:76px;height:76px;">
+    <div class="mono text-rose" style="font-size:28px;font-weight:700;margin-bottom:8px;">403</div>
+    <h1 style="margin:0 0 8px;font-size:18px;">Access Restricted</h1>
+    <p class="text-secondary" style="margin:0 0 18px;font-size:13px;">
+      You do not have permission to view or modify this resource. This attempt has been logged.
+    </p>
+    <a href="{% url 'leads:dashboard' %}" class="btn btn-primary">Return to Dashboard</a>
+  </div>
+</body>
+</html>

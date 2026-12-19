@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+
+{% block title %}Security & System Settings{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Security &amp; System Settings</h1>
+    <p class="page-subtitle">Configure contact privacy masking, default hunter commission rate, and SMS gateway dispatch logs.</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">CRM Policy Controls</h2>
+    </div>
+    <form method="post" class="panel-body" style="display:flex;flex-direction:column;gap:16px;">
+      {% csrf_token %}
+
+      <label class="form-checkbox-row" style="align-items:flex-start;">
+        {{ form.mask_hunter_contacts }}
+        <div>
+          <div style="font-weight:500;">Enable Contact Masking for Hunters</div>
+          <div class="text-muted" style="font-size:12px;">Partially obscures client email and phone numbers in Hunter views to reduce unauthorized exfiltration.</div>
+        </div>
+      </label>
+
+      <div class="form-field">
+        <label class="form-label">Default New Hunter Commission Rate (%)</label>
+        {{ form.default_hunter_commission_rate }}
+      </div>
+
+      <label class="form-checkbox-row" style="align-items:flex-start;">
+        {{ form.sms_alerts_enabled }}
+        <div>
+          <div style="font-weight:500;">Enable Outbound SMS Alerts</div>
+          <div class="text-muted" style="font-size:12px;">
+            Active only when <code>SMS_ENABLED=True</code> is also set in <code>.env</code>.
+            Current <code>.env</code> status:
+            <span class="mono">{% if env_sms_enabled %}ENABLED ({{ env_sms_provider }}){% else %}DISABLED ({{ env_sms_provider }}){% endif %}</span>
+          </div>
+        </div>
+      </label>
+
+      <div>
+        <button type="submit" class="btn btn-primary">Save Settings</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Recent SMS Dispatch Log</h2>
+      <span class="badge {% if env_sms_enabled and solo.sms_alerts_enabled %}badge-emerald{% else %}badge-slate{% endif %}">
+        {% if env_sms_enabled and solo.sms_alerts_enabled %}Gateway Active{% else %}Gateway Stand-by{% endif %}
+      </span>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Recipient</th>
+            <th>Provider</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in recent_sms_logs %}
+            <tr>
+              <td class="mono text-muted" style="font-size:11.5px;">{{ log.created_at|date:"M d, H:i" }}</td>
+              <td class="mono" style="font-size:12px;">{{ log.recipient_phone }}</td>
+              <td class="mono" style="font-size:11.5px;">{{ log.provider }}</td>
+              <td>
+                <span class="badge {% if log.status == 'SENT' %}badge-emerald{% elif log.status == 'FAILED' %}badge-rose{% else %}badge-slate{% endif %}">
+                  {{ log.get_status_display }}
+                </span>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="4" style="text-align:center;padding:24px;" class="text-muted">No SMS dispatch events recorded yet.</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

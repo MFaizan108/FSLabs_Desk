@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ lead.company_name }}{% else %}New Lead{% endif %}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{% if is_edit %}Edit Lead · {{ lead.lead_code }}{% else %}Create New Lead{% endif %}</h1>
+    <p class="page-subtitle">Normalized email &amp; website domain duplicate guard runs automatically before save.</p>
+  </div>
+  <div class="page-actions">
+    <a href="{% if is_edit %}{% url 'leads:detail' lead.pk %}{% else %}{% url 'leads:pipeline' %}{% endif %}" class="btn">Back</a>
+  </div>
+</div>
+
+<div id="duplicateGuardAlert" class="alert alert-warning" data-exclude-id="{% if is_edit %}{{ lead.pk }}{% endif %}" style="display:none;margin-bottom:16px;"></div>
+
+<div class="panel">
+  <form method="post" class="panel-body" style="display:flex;flex-direction:column;gap:20px;">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+      <div class="alert alert-danger">{{ form.non_field_errors.0 }}</div>
+    {% endif %}
+
+    <div>
+      <h3 style="margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:0.06em;" class="text-muted">Company &amp; Contact</h3>
+      <div class="form-grid">
+        <div class="form-field">
+          <label class="form-label" for="{{ form.company_name.id_for_label }}">Company Name *</label>
+          {{ form.company_name }}
+          {% if form.company_name.errors %}<div class="form-error">{{ form.company_name.errors.0 }}</div>{% endif %}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.contact_name.id_for_label }}">Contact Name *</label>
+          {{ form.contact_name }}
+          {% if form.contact_name.errors %}<div class="form-error">{{ form.contact_name.errors.0 }}</div>{% endif %}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.email.id_for_label }}">Email Address</label>
+          {{ form.email }}
+          {% if form.email.errors %}<div class="form-error">{{ form.email.errors.0 }}</div>{% endif %}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.website_url.id_for_label }}">Website URL</label>
+          {{ form.website_url }}
+          {% if form.website_url.errors %}<div class="form-error">{{ form.website_url.errors.0 }}</div>{% endif %}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.phone.id_for_label }}">Phone</label>
+          {{ form.phone }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.whatsapp.id_for_label }}">WhatsApp</label>
+          {{ form.whatsapp }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.linkedin_url.id_for_label }}">LinkedIn Profile</label>
+          {{ form.linkedin_url }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.country.id_for_label }}">Country</label>
+          {{ form.country }}
+        </div>
+        <div class="form-field full">
+          <label class="form-label" for="{{ form.niche.id_for_label }}">Industry / Niche</label>
+          {{ form.niche }}
+        </div>
+      </div>
+    </div>
+
+    <div style="border-top:1px solid var(--border-subtle);padding-top:18px;">
+      <h3 style="margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:0.06em;" class="text-muted">Pipeline &amp; Deal Value</h3>
+      <div class="form-grid">
+        <div class="form-field">
+          <label class="form-label" for="{{ form.service_needed.id_for_label }}">Service Needed</label>
+          {{ form.service_needed }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.source.id_for_label }}">Acquisition Source</label>
+          {{ form.source }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.status.id_for_label }}">Pipeline Status</label>
+          {{ form.status }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.priority.id_for_label }}">Priority</label>
+          {{ form.priority }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.estimated_value_usd.id_for_label }}">Estimated Value (USD)</label>
+          {{ form.estimated_value_usd }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.final_value_usd.id_for_label }}">Final Agreed Value (USD)</label>
+          {{ form.final_value_usd }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.last_contacted_at.id_for_label }}">Last Contacted</label>
+          {{ form.last_contacted_at }}
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="{{ form.next_followup_at.id_for_label }}">Next Follow-up</label>
+          {{ form.next_followup_at }}
+        </div>
+
+        {% if form.assigned_hunter %}
+          <div class="form-field full">
+            <label class="form-label" for="{{ form.assigned_hunter.id_for_label }}">Assigned Hunter (Admin Control)</label>
+            {{ form.assigned_hunter }}
+          </div>
+        {% endif %}
+
+        {% if form.allow_duplicate_override %}
+          <div class="form-field full">
+            <label class="form-checkbox-row">
+              {{ form.allow_duplicate_override }}
+              <span>Override duplicate warning (Admin only)</span>
+            </label>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:12px;border-top:1px solid var(--border-subtle);">
+      <a href="{% if is_edit %}{% url 'leads:detail' lead.pk %}{% else %}{% url 'leads:pipeline' %}{% endif %}" class="btn">Cancel</a>
+      <button type="submit" class="btn btn-primary">{% if is_edit %}Save Lead Changes{% else %}Create Lead{% endif %}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

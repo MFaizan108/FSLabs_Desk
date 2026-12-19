@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% load fslab_tags %}
+
+{% block title %}Leads Pipeline{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Leads Pipeline</h1>
+    <p class="page-subtitle">
+      <span class="mono">{{ summary.total_count }}</span> leads matching filter ·
+      <span class="mono text-emerald">{{ summary.total_value|usd_compact }}</span> combined value
+    </p>
+  </div>
+  <div class="page-actions">
+    <div class="segmented-control">
+      <a href="?{% url_replace view='table' page='' %}" class="segmented-btn {% if view_mode == 'table' %}active{% endif %}">Table</a>
+      <a href="?{% url_replace view='kanban' page='' %}" class="segmented-btn {% if view_mode == 'kanban' %}active{% endif %}">Kanban</a>
+    </div>
+
+    {% if request.user.is_admin_role %}
+      <a href="{% url 'leads:export' %}?format=csv&{{ request.GET.urlencode }}" class="btn">Export CSV</a>
+      <a href="{% url 'leads:export' %}?format=xlsx&{{ request.GET.urlencode }}" class="btn">Export Excel</a>
+    {% endif %}
+
+    <a href="{% url 'leads:create' %}" class="btn btn-primary">+ Add Lead</a>
+  </div>
+</div>
+
+<!-- Live Filter Bar -->
+<form method="get" class="filter-bar">
+  <input type="hidden" name="view" value="{{ view_mode }}">
+  <input type="search" name="q" value="{{ filters.q }}" class="form-input search-field" placeholder="Search company, contact, email, niche...">
+
+  <select name="status" class="form-select" onchange="this.form.submit()">
+    <option value="">All Statuses</option>
+    {% for code, label in status_choices %}
+      <option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+
+  <select name="service" class="form-select" onchange="this.form.submit()">
+    <option value="">All Services</option>
+    {% for code, label in service_choices %}
+      <option value="{{ code }}" {% if filters.service == code %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+
+  <select name="source" class="form-select" onchange="this.form.submit()">
+    <option value="">All Sources</option>
+    {% for code, label in source_choices %}
+      <option value="{{ code }}" {% if filters.source == code %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+
+  <select name="followup" class="form-select" onchange="this.form.submit()">
+    <option value="">Any Follow-up</option>
+    <option value="overdue" {% if filters.followup == 'overdue' %}selected{% endif %}>Overdue</option>
+    <option value="due_today" {% if filters.followup == 'due_today' %}selected{% endif %}>Due Today / Overdue</option>
+    <option value="upcoming" {% if filters.followup == 'upcoming' %}selected{% endif %}>Next 7 Days</option>
+    <option value="none" {% if filters.followup == 'none' %}selected{% endif %}>No Follow-up Set</option>
+  </select>
+
+  {% if request.user.is_admin_role and hunters_filter_list %}
+    <select name="hunter" class="form-select" onchange="this.form.submit()">
+      <option value="">All Owners</option>
+      <option value="unassigned" {% if filters.hunter == 'unassigned' %}selected{% endif %}>Unassigned</option>
+      {% for h in hunters_filter_list %}
+        <option value="{{ h.pk }}" {% if filters.hunter == h.pk|stringformat:"s" %}selected{% endif %}>{{ h.display_name }}</option>
+      {% endfor %}
+    </select>
+  {% endif %}
+
+  <select name="sort" class="form-select" onchange="this.form.submit()">
+    <option value="updated" {% if filters.sort == 'updated' %}selected{% endif %}>Recently Updated</option>
+    <option value="value_desc" {% if filters.sort == 'value_desc' %}selected{% endif %}>Value: High → Low</option>
+    <option value="value_asc" {% if filters.sort == 'value_asc' %}selected{% endif %}>Value: Low → High</option>
+    <option value="followup" {% if filters.sort == 'followup' %}selected{% endif %}>Next Follow-up</option>
+    <option value="company" {% if filters.sort == 'company' %}selected{% endif %}>Company A–Z</option>
+  </select>
+
+  <button type="submit" class="btn btn-sm">Apply</button>
+  <a href="{% url 'leads:pipeline' %}?view={{ view_mode }}" class="btn btn-sm btn-ghost">Reset</a>
+</form>
+
+{% if view_mode == 'kanban' %}
+  <!-- Kanban Board View -->
+  <div class="kanban-board" data-kanban-board>
+    {% for col in kanban_columns %}
+      <div class="kanban-column" data-status="{{ col.code }}">
+        <div class="kanban-col-header">
+          <div style="display:flex;align-items:center;gap:7px;">
+            <span class="badge {{ col.code|status_badge }}">{{ col.label }}</span>
+            <span class="mono text-muted" style="font-size:11.5px;">{{ col.count }}</span>
+          </div>
+          <span class="mono text-secondary" style="font-size:11.5px;">{{ col.total_value|usd_compact }}</span>
+        </div>
+
+        <div class="kanban-col-cards">
+          {% for lead in col.leads %}
+            <div class="kanban-card" draggable="true" data-lead-id="{{ lead.pk }}" data-status="{{ lead.status }}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+                <span class="mono text-muted" style="font-size:10.5px;">{{ lead.lead_code }}</span>
+                <span class="badge {{ lead.priority|priority_badge }}">{{ lead.get_priority_display }}</span>
+              </div>
+              <a href="{% url 'leads:detail' lead.pk %}" style="font-weight:600;font-size:13px;display:block;margin-bottom:2px;">{{ lead.company_name }}</a>
+              <div class="text-secondary" style="font-size:12px;margin-bottom:8px;">{{ lead.contact_name }} · {{ lead.get_service_needed_display }}</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;">
+                <span class="mono text-emerald" style="font-weight:600;">{{ lead.deal_value_usd|usd_compact }}</span>
+                {% if lead.next_followup_at %}
+                  <span class="mono {% if lead.next_followup_at < now %}text-rose{% else %}text-muted{% endif %}">
+                    {{ lead.next_followup_at|date:"M d" }}
+                  </span>
+                {% endif %}
+              </div>
+              {% if request.user.is_admin_role and lead.assigned_hunter %}
+                <div class="text-muted" style="font-size:11px;margin-top:6px;padding-top:6px;border-top:1px solid var(--border-subtle);">
+                  Owner: {{ lead.assigned_hunter.display_name }}
+                </div>
+              {% endif %}
+            </div>
+          {% empty %}
+            <div class="text-muted" style="text-align:center;font-size:11.5px;padding:18px 8px;">Drop lead here</div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <!-- Sortable Table View -->
+  <div class="panel">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Company &amp; Contact</th>
+            <th>Service / Source</th>
+            <th>Status</th>
+            <th>Priority</th>
+            {% if request.user.is_admin_role %}<th>Owner</th>{% endif %}
+            <th style="text-align:right;">Value (USD)</th>
+            <th>Next Follow-up</th>
+            <th style="text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for lead in page_obj %}
+            <tr>
+              <td class="mono text-muted" style="font-size:12px;">{{ lead.lead_code }}</td>
+              <td>
+                <a href="{% url 'leads:detail' lead.pk %}" style="font-weight:600;color:var(--text-primary);">{{ lead.company_name }}</a>
+                <div class="text-secondary" style="font-size:12px;">
+                  {{ lead.contact_name }}
+                  {% if lead.email %} · <span class="mono text-muted" style="font-size:11.5px;">{{ lead.email|mask_email:contact_masking_active }}</span>{% endif %}
+                </div>
+              </td>
+              <td>
+                <div style="font-size:12.5px;">{{ lead.get_service_needed_display }}</div>
+                <div class="text-muted" style="font-size:11.5px;">{{ lead.get_source_display }}{% if lead.country %} · {{ lead.country }}{% endif %}</div>
+              </td>
+              <td><span class="badge {{ lead.status|status_badge }}">{{ lead.get_status_display }}</span></td>
+              <td><span class="badge {{ lead.priority|priority_badge }}">{{ lead.get_priority_display }}</span></td>
+              {% if request.user.is_admin_role %}
+                <td style="font-size:12.5px;">{{ lead.assigned_hunter.display_name|default:"Unassigned" }}</td>
+              {% endif %}
+              <td class="mono" style="text-align:right;font-weight:600;">{{ lead.deal_value_usd|usd }}</td>
+              <td class="mono {% if lead.next_followup_at and lead.next_followup_at < now and lead.status != 'WON' and lead.status != 'LOST' %}text-rose{% else %}text-secondary{% endif %}" style="font-size:12px;">
+                {% if lead.next_followup_at %}{{ lead.next_followup_at|date:"M d, H:i" }}{% else %}<span class="text-muted">—</span>{% endif %}
+              </td>
+              <td style="text-align:right;">
+                <a href="{% url 'leads:detail' lead.pk %}" class="btn btn-sm">Open</a>
+                <a href="{% url 'leads:edit' lead.pk %}" class="btn btn-sm btn-ghost">Edit</a>
+              </td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="{% if request.user.is_admin_role %}9{% else %}8{% endif %}" style="text-align:center;padding:34px;" class="text-muted">
+                No leads found matching your filters.
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if page_obj.paginator.num_pages > 1 %}
+      <div class="pagination">
+        <span class="mono">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} leads)</span>
+        <div class="pagination-controls">
+          {% if page_obj.has_previous %}
+            <a href="?{% url_replace page=page_obj.previous_page_number %}" class="btn btn-sm">Previous</a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a href="?{% url_replace page=page_obj.next_page_number %}" class="btn btn-sm">Next</a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+{% endif %}
+{% endblock %}
