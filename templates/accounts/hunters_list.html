@@ -18,18 +18,54 @@
 </div>
 
 {% if created_hunter_creds %}
-  <div class="panel" style="margin-bottom:18px;border-color:rgba(16,185,129,0.45);background:rgba(16,185,129,0.06);">
-    <div class="panel-body" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-      <div>
-        <div style="font-weight:600;color:#6EE7B7;margin-bottom:4px;">One-Time Credentials Generated for {{ created_hunter_creds.name }}</div>
-        <div class="text-secondary" style="font-size:12.5px;">Share securely. The hunter will be forced to set a new password upon first login.</div>
-        <div class="mono" style="margin-top:8px;display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;">
-          <span>Username: <strong>{{ created_hunter_creds.username }}</strong></span>
-          <span>Email: <strong>{{ created_hunter_creds.email }}</strong></span>
-          <span>Temp Password: <strong style="color:#FDE68A;">{{ created_hunter_creds.temp_password }}</strong></span>
-          <span>Commission: <strong>{{ created_hunter_creds.commission_rate }}%</strong></span>
+  <div class="panel" style="margin-bottom:18px;border-color:rgba(16,185,129,0.5);background:rgba(16,185,129,0.07);">
+    <div class="panel-body" style="display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-weight:600;color:#6EE7B7;font-size:14.5px;">{{ created_hunter_creds.heading|default:"One-Time Credentials Generated" }}</div>
+          <div class="text-secondary" style="font-size:12.5px;margin-top:2px;">
+            Shown once only. The hunter can sign in with either their <strong>exact username</strong> or <strong>email</strong> (case-insensitive) and will be prompted to set a new password on first login.
+          </div>
+        </div>
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          data-copy-target="createdHunterAllCreds"
+        >Copy All Credentials</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+        <div style="padding:10px 12px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;">
+            <div class="text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;">Exact Username</div>
+            <div class="mono" style="font-size:13.5px;font-weight:600;color:#F8FAFC;word-break:break-all;" id="createdHunterUsername">{{ created_hunter_creds.username }}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-copy-target="createdHunterUsername">Copy</button>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;">
+            <div class="text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;">Login Email</div>
+            <div class="mono" style="font-size:13px;font-weight:500;color:#E2E8F0;word-break:break-all;" id="createdHunterEmail">{{ created_hunter_creds.email }}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-copy-target="createdHunterEmail">Copy</button>
+        </div>
+
+        <div style="padding:10px 12px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(253,230,138,0.35);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="min-width:0;">
+            <div class="text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:0.04em;">Temporary Password (One-Time)</div>
+            <div class="mono" style="font-size:14px;font-weight:700;color:#FDE68A;letter-spacing:0.03em;word-break:break-all;" id="createdHunterTempPassword">{{ created_hunter_creds.temp_password }}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-copy-target="createdHunterTempPassword">Copy</button>
         </div>
       </div>
+
+      <textarea id="createdHunterAllCreds" readonly style="position:absolute;left:-9999px;width:1px;height:1px;" aria-hidden="true">FSLab Desk Login Credentials ({{ created_hunter_creds.name }})
+Login URL: {{ created_hunter_creds.login_url }}
+Username: {{ created_hunter_creds.username }}
+Email: {{ created_hunter_creds.email }}
+Temporary Password: {{ created_hunter_creds.temp_password }}
+Note: You will be prompted to set your own password immediately after signing in.</textarea>
     </div>
   </div>
 {% endif %}
@@ -72,6 +108,11 @@
               {% else %}
                 <span class="badge badge-rose">Deactivated</span>
               {% endif %}
+              {% if h.is_locked_out %}
+                <span class="badge badge-rose" title="Login temporarily locked (~{{ h.lockout_remaining_mins }}m remaining)">Locked Out (~{{ h.lockout_remaining_mins }}m)</span>
+              {% elif h.recent_failed_logins %}
+                <span class="badge badge-amber" title="{{ h.recent_failed_logins }} recent failed login attempt(s)">{{ h.recent_failed_logins }} Failed</span>
+              {% endif %}
               {% if h.must_change_password %}
                 <span class="badge badge-amber">Pwd Reset Pending</span>
               {% endif %}
@@ -98,6 +139,13 @@
             </td>
             <td style="text-align:right;">
               <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+                {% if h.is_locked_out or h.recent_failed_logins %}
+                  <form method="post" action="{% url 'accounts:hunter_unlock' h.pk %}" style="display:inline;">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm" style="border-color:rgba(251,191,36,0.5);color:#FDE68A;" title="Clear recent failed login attempts">Unlock Login</button>
+                  </form>
+                {% endif %}
+                <button type="button" class="btn btn-sm" data-open-modal="resetPwdModal-{{ h.pk }}">Reset Pwd</button>
                 <button type="button" class="btn btn-sm" data-open-modal="editHunterModal-{{ h.pk }}">Edit</button>
                 <button type="button" class="btn btn-sm" data-open-modal="reassignModal-{{ h.pk }}">Reassign</button>
                 {% if h.is_active_hunter and h.is_active %}
@@ -174,6 +222,34 @@
 
 <!-- Per-Hunter Action Modals -->
 {% for h in hunters %}
+  <!-- Reset Temporary Password & Clear Lockout Modal -->
+  <div class="modal-backdrop" id="resetPwdModal-{{ h.pk }}">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="panel-title">Reset Password · {{ h.display_name }}</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal>Close</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <p class="text-secondary" style="margin:0;">
+          Generate a new one-time temporary password for <strong class="mono">{{ h.username }}</strong> (<span class="mono">{{ h.email }}</span>). This also clears any active failed-login lockouts and requires the hunter to set a new password on next sign-in.
+        </p>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <form method="post" action="{% url 'accounts:hunter_unlock' h.pk %}" style="display:inline;">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm">Clear Lockout Only</button>
+        </form>
+        <div style="display:inline-flex;gap:8px;">
+          <button type="button" class="btn" data-close-modal>Cancel</button>
+          <form method="post" action="{% url 'accounts:hunter_reset_password' h.pk %}" style="display:inline;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary">Generate New Temp Password</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Edit Modal -->
   <div class="modal-backdrop" id="editHunterModal-{{ h.pk }}">
     <div class="modal-dialog">

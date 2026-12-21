@@ -5,6 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -240,6 +241,8 @@ class FSLabDeskSecurityAndWorkflowTests(TestCase):
         admin_post_urls = [
             (reverse("accounts:hunter_create"), {"username": "rogue", "email": "r@r.com", "first_name": "R"}),
             (reverse("accounts:hunter_deactivate", kwargs={"hunter_id": self.hunter_b.pk}), {}),
+            (reverse("accounts:hunter_unlock", kwargs={"hunter_id": self.hunter_b.pk}), {}),
+            (reverse("accounts:hunter_reset_password", kwargs={"hunter_id": self.hunter_b.pk}), {}),
             (reverse("accounts:hunter_delete", kwargs={"hunter_id": self.hunter_b.pk}), {"confirm_username": "hunter_b"}),
             (reverse("leads:delete", kwargs={"lead_id": self.lead_a.pk}), {}),
             (reverse("commissions:record_payment", kwargs={"lead_id": self.lead_a.pk}), {"amount_received_usd": "500.00"}),
@@ -594,3 +597,186 @@ class FSLabDeskSecurityAndWorkflowTests(TestCase):
         logo_path = os.path.join(settings.BASE_DIR, "static", "img", "fslab-logo-hdr.png")
         self.assertTrue(os.path.exists(logo_path))
         self.assertLess(os.path.getsize(logo_path), 250 * 1024)
+
+    # ------------------------------------------------------------------
+    # 10. End-to-End Admin Add Hunter HTTP POST -> Hunter Login HTTP POST
+    # ------------------------------------------------------------------
+    def test_admin_http_add_hunter_then_hunter_http_login_case_insensitive_and_email(self):
+        admin_client = Client()
+        admin_client.force_login(self.admin)
+
+        # Create hunter via Admin HTTP POST with mixed-case username & email
+        create_resp = admin_client.post(
+            reverse("accounts:hunter_create"),
+            {
+                "first_name": "Husnain",
+                "last_name": "Yasin",
+                "username": "Husnain.Yasin",
+                "email": "Husnain.Yasin@FaizanSoft.Site",
+                "phone": "+923001112233",
+                "commission_rate": "15.00",
+            },
+            follow=True,
+        )
+        self.assertRedirects(create_resp, reverse("accounts:hunters_list"))
+
+        # Verify one-time credentials rendered in the redirected page & popped from session
+        creds = create_resp.context.get("created_hunter_creds")
+        self.assertIsNotNone(creds)
+        self.assertEqual(creds["username"], "husnain.yasin")
+        self.assertEqual(creds["email"], "husnain.yasin@faizansoft.site")
+        temp_password = creds["temp_password"]
+        self.assertGreaterEqual(len(temp_password), 14)
+
+        self.assertContains(create_resp, "createdHunterUsername")
+        self.assertContains(create_resp, "createdHunterTempPassword")
+        self.assertContains(create_resp, "Copy All Credentials")
+        self.assertContains(create_resp, temp_password)
+
+        # Confirm credentials are one-time (not shown on refresh)
+        refresh_resp = admin_client.get(reverse("accounts:hunters_list"))
+        self.assertNotContains(refresh_resp, temp_password)
+
+        # Verify DB flags & hashed password
+        hunter = User.objects.get(username="husnain.yasin")
+        self.assertTrue(hunter.is_active)
+        self.assertTrue(hunter.is_active_hunter)
+        self.assertTrue(hunter.must_change_password)
+        self.assertTrue(hunter.has_usable_password())
+        self.assertNotEqual(hunter.password, temp_password)
+
+        # Test HTTP POST login with multiple identifier variants (all redirect to forced password setup)
+        login_url = reverse("accounts:login")
+        force_pwd_url = reverse("accounts:force_password_change")
+
+        for identifier, pwd_input in [
+            ("husnain.yasin", temp_password),
+            ("Husnain.Yasin", temp_password),
+            ("  HUSNAIN.YASIN  ", f"  {temp_password}  "),
+            ("@Husnain.Yasin", temp_password),
+            ("HUSNAIN.YASIN@faizansoft.site", temp_password),
+        ]:
+            hunter_client = Client()
+            login_resp = hunter_client.post(
+                login_url,
+                {"username": identifier, "password": pwd_input},
+            )
+            self.assertRedirects(
+                login_resp,
+                force_pwd_url,
+                msg_prefix=f"Expected clean login redirect for identifier={identifier!r}",
+            )
+
+        # Complete forced password setup and verify dashboard access + subsequent login
+        hunter_client = Client()
+        hunter_client.post(login_url, {"username": "Husnain.Yasin", "password": temp_password})
+        new_password = "MyNewSecurePassword#2026"
+        change_resp = hunter_client.post(
+            force_pwd_url,
+            {"new_password1": new_password, "new_password2": new_password},
+        )
+        self.assertRedirects(change_resp, reverse("leads:dashboard"))
+
+        hunter.refresh_from_db()
+        self.assertFalse(hunter.must_change_password)
+        dash_resp = hunter_client.get(reverse("leads:dashboard"))
+        self.assertEqual(dash_resp.status_code, 200)
+
+        # Logout and log back in via email (mixed-case) with the new password
+        hunter_client.post(reverse("accounts:logout"))
+        relogin_resp = hunter_client.post(
+            login_url,
+            {"username": "Husnain.Yasin@FAIZANSOFT.SITE", "password": new_password},
+        )
+        self.assertRedirects(relogin_resp, reverse("leads:dashboard"))
+
+    def test_lockout_non_extending_admin_unlock_reset_password_and_deactivated_message(self):
+        login_url = reverse("accounts:login")
+        anon = Client()
+
+        # Trigger 5 failed logins for hunter_a -> 6th returns 429
+        for _ in range(5):
+            r = anon.post(login_url, {"username": "Hunter_A", "password": "WrongPassword!"})
+            self.assertEqual(r.status_code, 200)
+
+        locked_resp = anon.post(login_url, {"username": "hunter_a", "password": "HunterAPassword#1"})
+        self.assertEqual(locked_resp.status_code, 429)
+
+        # Backdate the 5 real failures past the lockout window while keeping the recent lockout_active entry:
+        # lockout_active must NOT keep the account locked or extend the lockout clock.
+        old_ts = timezone.now() - timedelta(minutes=20)
+        for entry in AuditLog.objects.filter(action=AuditLog.Action.FAILED_LOGIN):
+            if (entry.metadata_json or {}).get("reason") != "lockout_active":
+                AuditLog.objects.filter(pk=entry.pk).update(timestamp=old_ts)
+
+        unlocked_after_expiry = anon.post(
+            login_url,
+            {"username": "HUNTER_A", "password": "HunterAPassword#1"},
+        )
+        self.assertRedirects(unlocked_after_expiry, reverse("leads:dashboard"))
+
+        # Trigger lockout again and verify Admin Unlock button clears it immediately
+        anon2 = Client()
+        for _ in range(5):
+            anon2.post(login_url, {"username": "hunter_a@faizansoft.site", "password": "WrongPassword!"})
+        self.assertEqual(
+            anon2.post(login_url, {"username": "hunter_a", "password": "HunterAPassword#1"}).status_code,
+            429,
+        )
+
+        admin_client = Client()
+        admin_client.force_login(self.admin)
+        hunters_page = admin_client.get(reverse("accounts:hunters_list"))
+        self.assertContains(hunters_page, "Locked Out")
+        self.assertContains(hunters_page, "Unlock Login")
+
+        unlock_resp = admin_client.post(
+            reverse("accounts:hunter_unlock", kwargs={"hunter_id": self.hunter_a.pk})
+        )
+        self.assertRedirects(unlock_resp, reverse("accounts:hunters_list"))
+
+        # Hunter A can immediately log in after Admin unlock
+        post_unlock = anon2.post(login_url, {"username": "hunter_a", "password": "HunterAPassword#1"})
+        self.assertRedirects(post_unlock, reverse("leads:dashboard"))
+
+        # Admin Reset Password generates new temp password & forces password change
+        reset_resp = admin_client.post(
+            reverse("accounts:hunter_reset_password", kwargs={"hunter_id": self.hunter_a.pk}),
+            follow=True,
+        )
+        self.assertRedirects(reset_resp, reverse("accounts:hunters_list"))
+        reset_creds = reset_resp.context.get("created_hunter_creds")
+        self.assertIsNotNone(reset_creds)
+        new_temp = reset_creds["temp_password"]
+        self.assertContains(reset_resp, new_temp)
+
+        hunter_reset_client = Client()
+        resp_temp = hunter_reset_client.post(
+            login_url,
+            {"username": "hunter_a", "password": new_temp},
+        )
+        self.assertRedirects(resp_temp, reverse("accounts:force_password_change"))
+
+        # CLI management command clear_login_lockout works cleanly
+        anon3 = Client()
+        for _ in range(5):
+            anon3.post(login_url, {"username": "hunter_b", "password": "WrongPassword!"})
+        self.assertEqual(
+            anon3.post(login_url, {"username": "hunter_b", "password": "HunterBPassword#1"}).status_code,
+            429,
+        )
+        call_command("clear_login_lockout", "HUNTER_B")
+        resp_after_cmd = anon3.post(login_url, {"username": "hunter_b", "password": "HunterBPassword#1"})
+        self.assertRedirects(resp_after_cmd, reverse("leads:dashboard"))
+
+        # Deactivated hunter with valid password gets explicit deactivation error (not invalid credentials)
+        self.hunter_b.is_active = False
+        self.hunter_b.is_active_hunter = False
+        self.hunter_b.save(update_fields=["is_active", "is_active_hunter"])
+        deact_client = Client()
+        deact_resp = deact_client.post(
+            login_url,
+            {"username": "hunter_b", "password": "HunterBPassword#1"},
+        )
+        self.assertEqual(deact_resp.status_code, 200)
+        self.assertContains(deact_resp, "deactivated")

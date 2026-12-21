@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from accounts.backends import resolve_user_by_identifier
 from accounts.decorators import admin_required
 from accounts.forms import (
     AddHunterForm,
@@ -22,7 +23,12 @@ from accounts.forms import (
 )
 from accounts.models import SystemSettings, User
 from audit.models import AuditLog
-from audit.utils import check_login_lockout, log_audit_event
+from audit.utils import (
+    check_login_lockout,
+    clear_login_lockout_for_user,
+    get_user_lockout_status,
+    log_audit_event,
+)
 from commissions.models import CommissionPayout
 from communications.models import ChatThread, Notification, SMSLog
 from communications.services.sms import SMSService
@@ -30,14 +36,19 @@ from leads.models import Lead, LeadActivity
 
 
 def _generate_temporary_password(length: int = 14) -> str:
-    alphabet = string.ascii_letters + string.digits + "!@#$%&*"
+    # Exclude visually ambiguous characters (0, O, o, 1, l, I) to avoid transcription errors.
+    upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    lower = "abcdefghijkmnopqrstuvwxyz"
+    digits = "23456789"
+    symbols = "!@#$%&*"
+    alphabet = upper + lower + digits + symbols
     while True:
         pwd = "".join(secrets.choice(alphabet) for _ in range(length))
         if (
-            any(c.islower() for c in pwd)
-            and any(c.isupper() for c in pwd)
-            and any(c.isdigit() for c in pwd)
-            and any(c in "!@#$%&*" for c in pwd)
+            any(c in lower for c in pwd)
+            and any(c in upper for c in pwd)
+            and any(c in digits for c in pwd)
+            and any(c in symbols for c in pwd)
         ):
             return pwd
 
@@ -53,7 +64,14 @@ def login_view(request):
         raw_identifier = form.cleaned_data["username"].strip()
         password = form.cleaned_data["password"]
 
-        is_locked, remaining_mins = check_login_lockout(request, raw_identifier)
+        matched_user = resolve_user_by_identifier(raw_identifier)
+        lockout_identifiers = [raw_identifier]
+        if matched_user is not None:
+            lockout_identifiers.append(matched_user.username)
+            if matched_user.email:
+                lockout_identifiers.append(matched_user.email)
+
+        is_locked, remaining_mins = check_login_lockout(request, lockout_identifiers)
         if is_locked:
             lockout_error = (
                 f"Too many failed login attempts. Access temporarily locked for ~{remaining_mins} minute(s)."
@@ -61,8 +79,13 @@ def login_view(request):
             log_audit_event(
                 action=AuditLog.Action.FAILED_LOGIN,
                 request=request,
-                target_object=raw_identifier,
-                metadata={"username": raw_identifier.lower(), "reason": "lockout_active"},
+                user=matched_user,
+                target_object=matched_user.username if matched_user else raw_identifier,
+                metadata={
+                    "username": (matched_user.username if matched_user else raw_identifier).lower(),
+                    "raw_identifier": raw_identifier.lower(),
+                    "reason": "lockout_active",
+                },
             )
             return render(
                 request,
@@ -71,22 +94,49 @@ def login_view(request):
                 status=429,
             )
 
-        # Resolve email -> username if an email was entered
-        login_username = raw_identifier
-        if "@" in raw_identifier:
-            matched_user = User.objects.filter(email__iexact=raw_identifier).first()
-            if matched_user:
-                login_username = matched_user.username
-
+        login_username = matched_user.username if matched_user is not None else raw_identifier
         user = authenticate(request, username=login_username, password=password)
+
+        # Tolerate accidental leading/trailing whitespace when pasting one-time temporary passwords
+        if (
+            user is None
+            and matched_user is not None
+            and matched_user.must_change_password
+            and password != password.strip()
+        ):
+            user = authenticate(request, username=login_username, password=password.strip())
+
         if user is None:
-            log_audit_event(
-                action=AuditLog.Action.FAILED_LOGIN,
-                request=request,
-                target_object=raw_identifier,
-                metadata={"username": raw_identifier.lower(), "reason": "invalid_credentials"},
-            )
-            messages.error(request, "Invalid credentials. Please verify your username and password.")
+            # Distinguish deactivated accounts (ModelBackend returns None when is_active=False)
+            if (
+                matched_user is not None
+                and (
+                    matched_user.check_password(password)
+                    or (matched_user.must_change_password and matched_user.check_password(password.strip()))
+                )
+                and (not matched_user.is_active or (matched_user.is_hunter_role and not matched_user.is_active_hunter))
+            ):
+                log_audit_event(
+                    action=AuditLog.Action.FAILED_LOGIN,
+                    request=request,
+                    user=matched_user,
+                    target_object=matched_user.username,
+                    metadata={"username": matched_user.username.lower(), "reason": "account_deactivated"},
+                )
+                messages.error(request, "This account has been deactivated. Contact FaizanSoft Labs Admin.")
+            else:
+                log_audit_event(
+                    action=AuditLog.Action.FAILED_LOGIN,
+                    request=request,
+                    user=matched_user,
+                    target_object=raw_identifier,
+                    metadata={
+                        "username": (matched_user.username if matched_user else raw_identifier).lower(),
+                        "raw_identifier": raw_identifier.lower(),
+                        "reason": "invalid_credentials",
+                    },
+                )
+                messages.error(request, "Invalid credentials. Please verify your username/email and password.")
         elif not user.is_active or (user.is_hunter_role and not user.is_active_hunter):
             log_audit_event(
                 action=AuditLog.Action.FAILED_LOGIN,
@@ -203,6 +253,13 @@ def hunters_list_view(request):
         .order_by("-is_active_hunter", "-won_value_usd", "first_name")
     )
 
+    hunters = list(hunters_qs)
+    for hunter in hunters:
+        is_locked, remaining_mins, failed_count = get_user_lockout_status(hunter)
+        hunter.is_locked_out = is_locked
+        hunter.lockout_remaining_mins = remaining_mins
+        hunter.recent_failed_logins = failed_count
+
     reassignment_targets = User.objects.filter(
         Q(role=User.Role.ADMIN) | Q(role=User.Role.HUNTER, is_active_hunter=True, is_active=True)
     ).order_by("role", "first_name", "username")
@@ -211,7 +268,7 @@ def hunters_list_view(request):
     add_form = AddHunterForm()
 
     context = {
-        "hunters": hunters_qs,
+        "hunters": hunters,
         "reassignment_targets": reassignment_targets,
         "add_form": add_form,
         "created_hunter_creds": created_hunter_creds,
@@ -234,6 +291,9 @@ def hunter_create_view(request):
             hunter.must_change_password = True
             hunter.set_password(temp_password)
             hunter.save()
+
+            # Clear any stale lockout attempts for this username/email (e.g. recreated account)
+            clear_login_lockout_for_user(hunter)
 
             ChatThread.objects.get_or_create(
                 thread_type=ChatThread.ThreadType.DIRECT,
@@ -266,11 +326,13 @@ def hunter_create_view(request):
                 )
 
         request.session["newly_created_hunter_creds"] = {
+            "heading": f"One-Time Credentials Generated for {hunter.display_name}",
             "name": hunter.display_name,
             "username": hunter.username,
             "email": hunter.email,
             "temp_password": temp_password,
             "commission_rate": str(hunter.commission_rate),
+            "login_url": request.build_absolute_uri("/accounts/login/"),
         }
         messages.success(
             request,
@@ -374,6 +436,7 @@ def hunter_reactivate_view(request, hunter_id: int):
     hunter.is_active_hunter = True
     hunter.is_active = True
     hunter.save(update_fields=["is_active_hunter", "is_active"])
+    clear_login_lockout_for_user(hunter)
     log_audit_event(
         action=AuditLog.Action.HUNTER_REACTIVATED,
         request=request,
@@ -381,6 +444,68 @@ def hunter_reactivate_view(request, hunter_id: int):
         metadata={"hunter_id": hunter.pk},
     )
     messages.success(request, f"Hunter '{hunter.display_name}' reactivated.")
+    return redirect("accounts:hunters_list")
+
+
+@admin_required
+@require_POST
+def hunter_unlock_view(request, hunter_id: int):
+    hunter = get_object_or_404(User, pk=hunter_id, role=User.Role.HUNTER)
+    cleared_count = clear_login_lockout_for_user(hunter)
+    log_audit_event(
+        action=AuditLog.Action.HUNTER_UPDATED,
+        request=request,
+        target_object=f"User:{hunter.username}",
+        metadata={
+            "event": "login_lockout_cleared",
+            "hunter_id": hunter.pk,
+            "cleared_entries": cleared_count,
+        },
+    )
+    if cleared_count:
+        messages.success(
+            request,
+            f"Cleared {cleared_count} recent failed login attempt(s) for '{hunter.display_name}' (@{hunter.username}). They can log in immediately.",
+        )
+    else:
+        messages.info(request, f"No active failed login lockouts found for '{hunter.display_name}'.")
+    return redirect("accounts:hunters_list")
+
+
+@admin_required
+@require_POST
+def hunter_reset_password_view(request, hunter_id: int):
+    hunter = get_object_or_404(User, pk=hunter_id, role=User.Role.HUNTER)
+    temp_password = _generate_temporary_password()
+    with transaction.atomic():
+        hunter.set_password(temp_password)
+        hunter.must_change_password = True
+        hunter.save(update_fields=["password", "must_change_password"])
+        cleared_count = clear_login_lockout_for_user(hunter)
+        log_audit_event(
+            action=AuditLog.Action.PASSWORD_CHANGED,
+            request=request,
+            target_object=f"User:{hunter.username}",
+            metadata={
+                "event": "admin_temp_password_reset",
+                "hunter_id": hunter.pk,
+                "cleared_lockouts": cleared_count,
+            },
+        )
+
+    request.session["newly_created_hunter_creds"] = {
+        "heading": f"New Temporary Password Generated for {hunter.display_name}",
+        "name": hunter.display_name,
+        "username": hunter.username,
+        "email": hunter.email,
+        "temp_password": temp_password,
+        "commission_rate": str(hunter.commission_rate),
+        "login_url": request.build_absolute_uri("/accounts/login/"),
+    }
+    messages.success(
+        request,
+        f"Temporary password reset for '{hunter.display_name}' and any active login lockouts cleared.",
+    )
     return redirect("accounts:hunters_list")
 
 

@@ -19,13 +19,14 @@ class LoginForm(forms.Form):
         ),
     )
     password = forms.CharField(
+        strip=False,
         widget=forms.PasswordInput(
             attrs={
                 "placeholder": "Password",
                 "autocomplete": "current-password",
                 "class": "form-input",
             }
-        )
+        ),
     )
 
 

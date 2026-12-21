@@ -117,6 +117,48 @@
     });
   }
 
+  // ---------- One-Click Copy Helpers (Credentials & Handles) ----------
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+
+  document.querySelectorAll("[data-copy-target], [data-copy-text]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      let text = btn.getAttribute("data-copy-text") || "";
+      const targetId = btn.getAttribute("data-copy-target");
+      if (targetId) {
+        const el = document.getElementById(targetId);
+        if (el) {
+          text = el.tagName === "TEXTAREA" || el.tagName === "INPUT" ? el.value : el.textContent;
+        }
+      }
+      text = (text || "").trim();
+      if (!text) return;
+
+      const originalLabel = btn.textContent;
+      try {
+        await copyTextToClipboard(text);
+        btn.textContent = "Copied!";
+        setTimeout(() => {
+          btn.textContent = originalLabel;
+        }, 1800);
+      } catch (_) {}
+    });
+  });
+
   // ---------- Modals ----------
   document.querySelectorAll("[data-open-modal]").forEach((btn) => {
     btn.addEventListener("click", () => {
